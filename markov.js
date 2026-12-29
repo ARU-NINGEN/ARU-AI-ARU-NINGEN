@@ -134,7 +134,7 @@ document.addEventListener("DOMContentLoaded", () => {
     statsText.textContent = `状態数: ${engine.transitions.size}`;
   };
 
-  const loadJsonCorpus = async (url = "./data.json") => {
+  const loadJsonCorpus = async (url = "data.json") => {
     try {
       const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
