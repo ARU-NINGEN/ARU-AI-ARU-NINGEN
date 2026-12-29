@@ -5,7 +5,6 @@ class MarkovEngine {
     this.starters = [];
   }
 
-  // すでに配列ならそのまま使い、文字列ならフォールバック分割
   normalizeTokens(line) {
     if (Array.isArray(line)) {
       return line.map((t) => String(t).trim()).filter(Boolean);
@@ -18,7 +17,6 @@ class MarkovEngine {
     return Array.from(trimmed);
   }
 
-  // corpus: Array<Array<string>> または改行区切り文字列
   train(corpus) {
     this.transitions.clear();
     this.starters = [];
@@ -106,7 +104,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const outputText = document.getElementById("output-text");
   const statsText = document.getElementById("stats-text");
 
-  let engine = new MarkovEngine(Number(orderSelect.value));
+  const CORPUS_URL = "./data.json"; // 実際のファイル名が deta.json なら変更
+  let engine = new MarkovEngine(Number(orderSelect?.value || 2));
   let loadedCorpus = null;
 
   const syncTabCount = () => {
@@ -120,56 +119,85 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   const trainFromCurrentSource = () => {
-    const order = Number(orderSelect.value);
+    const order = Number(orderSelect?.value || 2);
     engine = new MarkovEngine(order);
 
-    // 手入力でテキストエリアが書き換えられていればそちらを優先、なければ JSON 配列を使用
-    const rawTextarea = corpusInput.value.trim();
+    const rawTextarea = corpusInput?.value.trim() || "";
     if (rawTextarea) {
       engine.train(rawTextarea);
     } else if (Array.isArray(loadedCorpus)) {
       engine.train(loadedCorpus);
     }
 
-    statsText.textContent = `状態数: ${engine.transitions.size}`;
+    if (statsText) {
+      statsText.textContent = `状態数: ${engine.transitions.size}`;
+    }
   };
 
-  const loadJsonCorpus = async (url = "data.json") => {
+  const loadJsonCorpus = async (url = CORPUS_URL) => {
+    const resolvedUrl = new URL(url, window.location.href).href;
+
+    if (outputText) {
+      outputText.textContent = "読み込み中…";
+    }
+    if (statsText) {
+      statsText.textContent = `取得中: ${resolvedUrl}`;
+    }
+
     try {
-      const res = await fetch(url, { cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const res = await fetch(resolvedUrl, { cache: "no-store" });
+      const rawText = await res.text();
+      const preview = rawText.replace(/\s+/g, " ").slice(0, 120);
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} / 先頭: ${preview}`);
+      }
+
+      const data = JSON.parse(rawText);
       const corpus = Array.isArray(data) ? data : data.corpus;
       if (!Array.isArray(corpus)) {
-        throw new Error("corpus 配列が見つかりません");
+        throw new Error(`corpus 配列なし / 先頭: ${preview}`);
       }
 
       loadedCorpus = corpus;
-      corpusInput.placeholder = `${url} から ${corpus.length} 文を読み込み済み（手入力で上書き可）`;
+      if (corpusInput) {
+        corpusInput.placeholder = `${url} から ${corpus.length} 文を読み込み済み（手入力で上書き可）`;
+      }
       trainFromCurrentSource();
+      if (outputText) {
+        outputText.textContent = "準備完了。「生成する」を押してください。";
+      }
     } catch (err) {
-      statsText.textContent = `JSON読み込み失敗: ${err.message}`;
+      if (outputText) {
+        outputText.textContent = "読み込みに失敗しました。";
+      }
+      if (statsText) {
+        statsText.textContent = `JSON読み込み失敗 (${resolvedUrl}): ${err.message}`;
+      }
     }
   };
 
   syncTabCount();
-  loadJsonCorpus("./data.json");
+  loadJsonCorpus(CORPUS_URL);
 
-  trainBtn.addEventListener("click", () => {
-    // ボタンを押したときは JSON を再取得したい場合にも備えて、手入力が空なら再読み込み
-    if (!corpusInput.value.trim()) {
-      loadJsonCorpus("data.json");
+  orderSelect?.addEventListener("change", trainFromCurrentSource);
+
+  trainBtn?.addEventListener("click", () => {
+    if (!corpusInput?.value.trim()) {
+      loadJsonCorpus(CORPUS_URL);
       return;
     }
     trainFromCurrentSource();
   });
 
-  generateBtn.addEventListener("click", () => {
+  generateBtn?.addEventListener("click", () => {
     if (engine.transitions.size === 0) {
       trainFromCurrentSource();
     }
-    const maxLen = Math.max(10, Math.min(500, Number(lengthInput.value) || 120));
+    const maxLen = Math.max(10, Math.min(500, Number(lengthInput?.value) || 120));
     const generated = engine.generate(maxLen, "");
-    outputText.textContent = generated || "学習データが短すぎるか空です。";
+    if (outputText) {
+      outputText.textContent = generated || "学習データが短すぎるか空です。";
+    }
   });
 });
