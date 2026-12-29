@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Markov Lite AI — ARU-UI</title>
+  <link rel="stylesheet" href="https://aru-ningen.github.io/ARU-UI-ARU-NINGEN/ARU-UI.css">
+  <link rel="stylesheet" href="markov-page.css">
+  <script src="markov.js" defer></script>
+</head>
+<body>
+  <nav class="tab-bar" aria-label="ナビゲーション">
+    <a class="tab active" href="./index.html">Markov</a>
+  </nav>
+
+  <main class="markov-main">
+    <header>
+      <h1>Markov Lite AI</h1>
+      <p>ARU-UI ベースのマルコフ連鎖テキスト生成</p>
+    </header>
+
+    <section class="markov-section">
+      <label class="markov-label" for="corpus-input">学習データ（改行区切りで複数文を推奨）</label>
+      <textarea
+        id="corpus-input"
+        class="markov-textarea"
+        rows="8"
+        placeholder="例：&#10;800系は九州新幹線の車両だ。&#10;800系は木目調の内装が特徴だ。&#10;九州新幹線は熊本駅を通る。"
+      ></textarea>
+
+      <div class="markov-controls">
+        <label class="markov-control-group" for="order-select">
+          <span>次数</span>
+          <select id="order-select">
+            <option value="1">1次</option>
+            <option value="2" selected>2次</option>
+            <option value="3">3次</option>
+          </select>
+        </label>
+
+        <label class="markov-control-group" for="length-input">
+          <span>最大文字数</span>
+          <input id="length-input" class="markov-number" type="number" min="10" max="500" value="120">
+        </label>
+
+        <button id="train-btn" type="button">学習する</button>
+        <button id="generate-btn" type="button">生成する</button>
+      </div>
+    </section>
+
+    <section class="markov-section">
+      <h2>生成結果</h2>
+      <p id="output-text" class="markov-output" aria-live="polite">まだ生成されていません。</p>
+      <small id="stats-text" class="markov-stats">状態数: 0</small>
+    </section>
+  </main>
+</body>
+</html>
