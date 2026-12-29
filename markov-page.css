@@ -1,0 +1,58 @@
+.markov-main {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 84px 20px 48px;
+}
+
+.markov-section {
+  background-color: #0d0d0d;
+  border: 1px solid #262626;
+  border-radius: 10px;
+  padding: 20px;
+  margin-top: 20px;
+}
+
+.markov-label {
+  display: block;
+  color: #e6e6e6;
+  font-size: 13pt;
+  margin-bottom: 8px;
+}
+
+.markov-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.markov-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.markov-control-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #e6e6e6;
+  font-size: 13pt;
+}
+
+.markov-number {
+  width: 96px;
+}
+
+.markov-output {
+  white-space: pre-wrap;
+  line-height: 1.75;
+  margin: 0;
+}
+
+.markov-stats {
+  display: block;
+  color: #a0a0a0;
+  margin-top: 12px;
+}
