@@ -1,203 +1,257 @@
-class MarkovEngine {
-  constructor(order = 2) {
-    this.order = Math.max(1, Number(order) || 2);
-    this.transitions = new Map();
-    this.starters = [];
+// markov.js
+// Markov-AI-ARU-NINGEN 用：文節配列コーパス対応マルコフ連鎖エンジン（最大文字数まで連続生成）
+
+export class MarkovEngine {
+  /**
+   * @param {Object} options
+   * @param {number} [options.order=1] マルコフ連鎖の次数（1, 2, 3...）
+   * @param {boolean} [options.preventImmediateRepeat=true] 直前と同じ文節の連続を弾くか
+   * @param {number} [options.maxSentenceTokens=40] 1文あたりの最大文節数
+   */
+  constructor(options = {}) {
+    this.order = Math.max(1, Number(options.order) || 1);
+    this.preventImmediateRepeat = options.preventImmediateRepeat !== false;
+    this.maxSentenceTokens = Math.max(1, Number(options.maxSentenceTokens) || 40);
+
+    this.startKeys = [];
+    this.transitions = new Map(); // key -> Array<{ next: string, weight: number }>
+    this.sourceSentences = [];
   }
 
-  normalizeTokens(line) {
-    if (Array.isArray(line)) {
-      return line.map((t) => String(t).trim()).filter(Boolean);
-    }
-    const trimmed = String(line).trim();
-    if (!trimmed) return [];
-    if (/\s+/.test(trimmed)) {
-      return trimmed.split(/\s+/);
-    }
-    return Array.from(trimmed);
-  }
-
+  /**
+   * data.json の corpus 配列（文節配列の配列、または文字列配列）を学習する
+   * @param {Array<Array<string> | string>} corpus
+   */
   train(corpus) {
+    this.startKeys = [];
     this.transitions.clear();
-    this.starters = [];
+    this.sourceSentences = [];
 
-    const lines = Array.isArray(corpus)
-      ? corpus
-      : String(corpus)
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
+    if (!Array.isArray(corpus)) return;
 
-    for (const rawLine of lines) {
-      const tokens = this.normalizeTokens(rawLine);
-      if (tokens.length <= this.order) continue;
+    for (const item of corpus) {
+      const tokens = this.#normalizeItem(item);
+      if (tokens.length === 0) continue;
 
-      const padded = [
-        ...Array(this.order).fill("^"),
-        ...tokens,
-        "$",
-      ];
+      this.sourceSentences.push(tokens);
 
-      for (let i = 0; i <= padded.length - this.order - 1; i++) {
-        const state = padded.slice(i, i + this.order).join("\u0000");
-        const nextToken = padded[i + this.order];
+      const startKey = this.#makeKey(tokens.slice(0, this.order));
+      this.startKeys.push(startKey);
 
-        if (!this.transitions.has(state)) {
-          this.transitions.set(state, new Map());
-        }
-        const nextMap = this.transitions.get(state);
-        nextMap.set(nextToken, (nextMap.get(nextToken) || 0) + 1);
+      for (let i = 0; i < tokens.length; i++) {
+        const keyTokens = tokens.slice(i, i + this.order);
+        if (keyTokens.length < this.order && i > 0) continue;
 
-        if (i === 0) {
-          this.starters.push(state);
-        }
+        const key = this.#makeKey(keyTokens);
+        const nextToken = i + this.order < tokens.length ? tokens[i + this.order] : null;
+        this.#addTransition(key, nextToken ?? "__END__", 1);
       }
     }
   }
 
-  pickWeighted(nextMap) {
-    let total = 0;
-    for (const count of nextMap.values()) {
-      total += count;
+  /**
+   * 1文を生成する
+   * @param {Object} [options]
+   * @param {number} [options.maxTokens]
+   * @returns {string}
+   */
+  generateSentence(options = {}) {
+    if (this.startKeys.length === 0) return "";
+
+    const maxTokens = Math.max(1, Number(options.maxTokens) || this.maxSentenceTokens);
+    const startKey = this.#pickRandom(this.startKeys);
+    const tokens = startKey.split("\u0000").filter(Boolean);
+
+    let lastToken = tokens[tokens.length - 1] ?? "";
+
+    for (let step = tokens.length; step < maxTokens; step++) {
+      const contextKey = this.#makeKey(tokens.slice(-this.order));
+      const candidates = this.transitions.get(contextKey);
+      if (!candidates || candidates.length === 0) break;
+
+      const picked = this.#pickNextCandidate(candidates, lastToken);
+      if (!picked || picked === "__END__") break;
+
+      tokens.push(picked);
+      lastToken = picked;
+
+      if (/[。！？]$/.test(picked)) {
+        break;
+      }
     }
-    let roll = Math.random() * total;
-    for (const [token, count] of nextMap.entries()) {
-      roll -= count;
-      if (roll <= 0) return token;
-    }
-    return "$";
+
+    return tokens.join("").trim();
   }
 
-  generate(maxLength = 120, joiner = "") {
-    if (this.transitions.size === 0 || this.starters.length === 0) {
-      return "";
+  /**
+   * 指定した最大文字数に達するまで文を繋ぎ続ける
+   * @param {number} maxChars
+   * @param {Object} [options]
+   * @param {string} [options.separator="\n"] 文と文の区切り文字
+   * @param {number} [options.maxSentences=200] 安全弁：最大文数
+   * @param {number} [options.maxRetriesPerSentence=20] 1文生成の最大リトライ回数
+   * @param {boolean} [options.avoidDuplicateSentence=true] 直前と同一文の連続を弾くか
+   * @param {"clamp" | "skip"} [options.overflowMode="clamp"] 超過時の扱い
+   * @returns {string}
+   */
+  generateUntilMaxChars(maxChars, options = {}) {
+    const limit = Math.max(1, Number(maxChars) || 1);
+    const {
+      separator = "\n",
+      maxSentences = 200,
+      maxRetriesPerSentence = 20,
+      avoidDuplicateSentence = true,
+      overflowMode = "clamp",
+    } = options;
+
+    if (this.startKeys.length === 0) return "";
+
+    let output = "";
+    let prevSentence = "";
+    let sentenceCount = 0;
+    let totalAttempts = 0;
+    const maxTotalAttempts = maxSentences * maxRetriesPerSentence;
+
+    while (output.length < limit && sentenceCount < maxSentences && totalAttempts < maxTotalAttempts) {
+      let sentence = "";
+
+      for (let retry = 0; retry < maxRetriesPerSentence; retry++) {
+        totalAttempts++;
+        const candidate = this.generateSentence();
+        if (!candidate) continue;
+
+        if (avoidDuplicateSentence && candidate === prevSentence && retry < maxRetriesPerSentence - 1) {
+          continue;
+        }
+        sentence = candidate;
+        break;
+      }
+
+      if (!sentence) break;
+
+      if (!/[。！？]$/.test(sentence)) {
+        sentence += "。";
+      }
+
+      const nextOutput = output ? `${output}${separator}${sentence}` : sentence;
+
+      if (nextOutput.length > limit) {
+        if (!output) {
+          output = nextOutput.slice(0, limit);
+          break;
+        }
+        if (overflowMode === "skip") {
+          break;
+        }
+        output = nextOutput.slice(0, limit);
+        break;
+      }
+
+      output = nextOutput;
+      prevSentence = sentence;
+      sentenceCount++;
     }
 
-    let currentState =
-      this.starters[Math.floor(Math.random() * this.starters.length)];
-    const result = [];
+    return output;
+  }
 
-    while (result.join(joiner).length < maxLength) {
-      const nextMap = this.transitions.get(currentState);
-      if (!nextMap) break;
+  #normalizeItem(item) {
+    if (Array.isArray(item)) {
+      return item.map((s) => String(s).trim()).filter(Boolean);
+    }
+    if (typeof item === "string") {
+      const trimmed = item.trim();
+      if (!trimmed) return [];
+      const bySpace = trimmed.split(/\s+/).filter(Boolean);
+      return bySpace.length > 1 ? bySpace : Array.from(trimmed);
+    }
+    return [];
+  }
 
-      const nextToken = this.pickWeighted(nextMap);
-      if (nextToken === "$") break;
+  #makeKey(tokens) {
+    return tokens.join("\u0000");
+  }
 
-      result.push(nextToken);
-      const stateParts = currentState.split("\u0000");
-      stateParts.shift();
-      stateParts.push(nextToken);
-      currentState = stateParts.join("\u0000");
+  #addTransition(key, next, weight) {
+    let list = this.transitions.get(key);
+    if (!list) {
+      list = [];
+      this.transitions.set(key, list);
+    }
+    const existing = list.find((entry) => entry.next === next);
+    if (existing) {
+      existing.weight += weight;
+    } else {
+      list.push({ next, weight });
+    }
+  }
+
+  #pickNextCandidate(candidates, lastToken) {
+    let filtered = candidates;
+    if (this.preventImmediateRepeat && candidates.length > 1) {
+      const nonRepeat = candidates.filter((c) => c.next !== lastToken);
+      if (nonRepeat.length > 0) {
+        filtered = nonRepeat;
+      }
     }
 
-    return result.join(joiner);
+    const totalWeight = filtered.reduce((sum, c) => sum + c.weight, 0);
+    if (totalWeight <= 0) return this.#pickRandom(filtered).next;
+
+    let r = Math.random() * totalWeight;
+    for (const entry of filtered) {
+      r -= entry.weight;
+      if (r <= 0) return entry.next;
+    }
+    return filtered[filtered.length - 1].next;
+  }
+
+  #pickRandom(arr) {
+    return arr[Math.floor(Math.random() * arr.length)];
   }
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  const corpusInput = document.getElementById("corpus-input");
-  const orderSelect = document.getElementById("order-select");
-  const lengthInput = document.getElementById("length-input");
-  const trainBtn = document.getElementById("train-btn");
-  const generateBtn = document.getElementById("generate-btn");
-  const outputText = document.getElementById("output-text");
-  const statsText = document.getElementById("stats-text");
+/**
+ * data.json を読み込んで UI 要素と接続する初期化ヘルパー
+ * @param {Object} config
+ * @param {string} config.dataUrl
+ * @param {HTMLInputElement | HTMLTextAreaElement} config.maxCharsInput
+ * @param {HTMLSelectElement} [config.orderSelect]
+ * @param {HTMLButtonElement} config.generateButton
+ * @param {HTMLElement} config.outputElement
+ * @param {string} [config.separator="\n"]
+ */
+export async function initMarkovApp(config) {
+  const {
+    dataUrl = "./data.json",
+    maxCharsInput,
+    orderSelect,
+    generateButton,
+    outputElement,
+    separator = "\n",
+  } = config;
 
-  const CORPUS_URL = "./data.json"; // 実際のファイル名が deta.json なら変更
-  let engine = new MarkovEngine(Number(orderSelect?.value || 2));
-  let loadedCorpus = null;
+  const response = await fetch(dataUrl, { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(`Failed to load ${dataUrl}: ${response.status}`);
+  }
+  const data = await response.json();
+  const corpus = Array.isArray(data) ? data : data.corpus;
 
-  const syncTabCount = () => {
-    const tabCount = document.querySelectorAll(".tab-bar .tab").length;
-    if (tabCount > 0) {
-      document.documentElement.style.setProperty(
-        "--tab-number-of-items",
-        String(tabCount)
-      );
-    }
-  };
+  const getOrder = () => (orderSelect ? Number(orderSelect.value) || 1 : 1);
+  const engine = new MarkovEngine({ order: getOrder() });
+  engine.train(corpus);
 
-  const trainFromCurrentSource = () => {
-    const order = Number(orderSelect?.value || 2);
-    engine = new MarkovEngine(order);
+  if (orderSelect) {
+    orderSelect.addEventListener("change", () => {
+      engine.order = Math.max(1, getOrder());
+      engine.train(corpus);
+    });
+  }
 
-    const rawTextarea = corpusInput?.value.trim() || "";
-    if (rawTextarea) {
-      engine.train(rawTextarea);
-    } else if (Array.isArray(loadedCorpus)) {
-      engine.train(loadedCorpus);
-    }
-
-    if (statsText) {
-      statsText.textContent = `状態数: ${engine.transitions.size}`;
-    }
-  };
-
-  const loadJsonCorpus = async (url = CORPUS_URL) => {
-    const resolvedUrl = new URL(url, window.location.href).href;
-
-    if (outputText) {
-      outputText.textContent = "読み込み中…";
-    }
-    if (statsText) {
-      statsText.textContent = `取得中: ${resolvedUrl}`;
-    }
-
-    try {
-      const res = await fetch(resolvedUrl, { cache: "no-store" });
-      const rawText = await res.text();
-      const preview = rawText.replace(/\s+/g, " ").slice(0, 120);
-
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status} / 先頭: ${preview}`);
-      }
-
-      const data = JSON.parse(rawText);
-      const corpus = Array.isArray(data) ? data : data.corpus;
-      if (!Array.isArray(corpus)) {
-        throw new Error(`corpus 配列なし / 先頭: ${preview}`);
-      }
-
-      loadedCorpus = corpus;
-      if (corpusInput) {
-        corpusInput.placeholder = `${url} から ${corpus.length} 文を読み込み済み（手入力で上書き可）`;
-      }
-      trainFromCurrentSource();
-      if (outputText) {
-        outputText.textContent = "準備完了。「生成する」を押してください。";
-      }
-    } catch (err) {
-      if (outputText) {
-        outputText.textContent = "読み込みに失敗しました。";
-      }
-      if (statsText) {
-        statsText.textContent = `JSON読み込み失敗 (${resolvedUrl}): ${err.message}`;
-      }
-    }
-  };
-
-  syncTabCount();
-  loadJsonCorpus(CORPUS_URL);
-
-  orderSelect?.addEventListener("change", trainFromCurrentSource);
-
-  trainBtn?.addEventListener("click", () => {
-    if (!corpusInput?.value.trim()) {
-      loadJsonCorpus(CORPUS_URL);
-      return;
-    }
-    trainFromCurrentSource();
+  generateButton.addEventListener("click", () => {
+    const rawMax = Number(maxCharsInput.value);
+    const maxChars = Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : 300;
+    outputElement.textContent = engine.generateUntilMaxChars(maxChars, { separator });
   });
-
-  generateBtn?.addEventListener("click", () => {
-    if (engine.transitions.size === 0) {
-      trainFromCurrentSource();
-    }
-    const maxLen = Math.max(10, Math.min(500, Number(lengthInput?.value) || 120));
-    const generated = engine.generate(maxLen, "");
-    if (outputText) {
-      outputText.textContent = generated || "学習データが短すぎるか空です。";
-    }
-  });
-});
+}
