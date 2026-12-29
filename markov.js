@@ -5,8 +5,12 @@ class MarkovEngine {
     this.starters = [];
   }
 
-  tokenize(text) {
-    const trimmed = text.trim();
+  // すでに配列ならそのまま使い、文字列ならフォールバック分割
+  normalizeTokens(line) {
+    if (Array.isArray(line)) {
+      return line.map((t) => String(t).trim()).filter(Boolean);
+    }
+    const trimmed = String(line).trim();
     if (!trimmed) return [];
     if (/\s+/.test(trimmed)) {
       return trimmed.split(/\s+/);
@@ -14,17 +18,20 @@ class MarkovEngine {
     return Array.from(trimmed);
   }
 
-  train(corpusText) {
+  // corpus: Array<Array<string>> または改行区切り文字列
+  train(corpus) {
     this.transitions.clear();
     this.starters = [];
 
-    const lines = corpusText
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const lines = Array.isArray(corpus)
+      ? corpus
+      : String(corpus)
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
 
-    for (const line of lines) {
-      const tokens = this.tokenize(line);
+    for (const rawLine of lines) {
+      const tokens = this.normalizeTokens(rawLine);
       if (tokens.length <= this.order) continue;
 
       const padded = [
@@ -100,7 +107,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const statsText = document.getElementById("stats-text");
 
   let engine = new MarkovEngine(Number(orderSelect.value));
-  let useSpaceJoin = false;
+  let loadedCorpus = null;
 
   const syncTabCount = () => {
     const tabCount = document.querySelectorAll(".tab-bar .tab").length;
@@ -112,24 +119,57 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
 
-  const runTrain = () => {
+  const trainFromCurrentSource = () => {
     const order = Number(orderSelect.value);
-    const text = corpusInput.value;
-    useSpaceJoin = /\s+/.test(text.trim());
     engine = new MarkovEngine(order);
-    engine.train(text);
+
+    // 手入力でテキストエリアが書き換えられていればそちらを優先、なければ JSON 配列を使用
+    const rawTextarea = corpusInput.value.trim();
+    if (rawTextarea) {
+      engine.train(rawTextarea);
+    } else if (Array.isArray(loadedCorpus)) {
+      engine.train(loadedCorpus);
+    }
+
     statsText.textContent = `状態数: ${engine.transitions.size}`;
   };
 
+  const loadJsonCorpus = async (url = "./data.json") => {
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const corpus = Array.isArray(data) ? data : data.corpus;
+      if (!Array.isArray(corpus)) {
+        throw new Error("corpus 配列が見つかりません");
+      }
+
+      loadedCorpus = corpus;
+      corpusInput.placeholder = `${url} から ${corpus.length} 文を読み込み済み（手入力で上書き可）`;
+      trainFromCurrentSource();
+    } catch (err) {
+      statsText.textContent = `JSON読み込み失敗: ${err.message}`;
+    }
+  };
+
   syncTabCount();
-  trainBtn.addEventListener("click", runTrain);
+  loadJsonCorpus("./data.json");
+
+  trainBtn.addEventListener("click", () => {
+    // ボタンを押したときは JSON を再取得したい場合にも備えて、手入力が空なら再読み込み
+    if (!corpusInput.value.trim()) {
+      loadJsonCorpus("data.json");
+      return;
+    }
+    trainFromCurrentSource();
+  });
 
   generateBtn.addEventListener("click", () => {
     if (engine.transitions.size === 0) {
-      runTrain();
+      trainFromCurrentSource();
     }
     const maxLen = Math.max(10, Math.min(500, Number(lengthInput.value) || 120));
-    const generated = engine.generate(maxLen, useSpaceJoin ? " " : "");
+    const generated = engine.generate(maxLen, "");
     outputText.textContent = generated || "学習データが短すぎるか空です。";
   });
 });
