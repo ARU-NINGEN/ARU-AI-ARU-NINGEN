@@ -1,0 +1,15 @@
+{
+  "name": "ARU-AI - ARU-NINGEN",
+  "short_name": "ARU-AI",
+  "icons": [
+    {
+      "src": "logo.png",
+      "sizes": "2560x2560",
+      "type": "image/png"
+    },
+  ],
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000"
+}
