@@ -104,7 +104,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const outputText = document.getElementById("output-text");
   const statsText = document.getElementById("stats-text");
 
-  const CORPUS_URL = "./data.json"; // 実際のファイル名が deta.json なら変更
+  const CORPUS_URL = "2_0-data.json";
   let engine = new MarkovEngine(Number(orderSelect?.value || 2));
   let loadedCorpus = null;
 
